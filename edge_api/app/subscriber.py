@@ -22,8 +22,10 @@ from .db import SessionLocal
 from .matching import job_matches_subscription
 from .models import EventLog, JobSubscription, Notification
 from .registry import registry
+STATE = {"attached": False}
 
 logger = logging.getLogger("talenthub.subscriber")
+
 
 
 async def _first_time_only(session, event: dict) -> bool:
@@ -96,6 +98,7 @@ async def run_subscriber() -> None:
             r = aioredis.from_url(settings.redis_url)
             pubsub = r.pubsub()
             await pubsub.subscribe("events")
+            STATE["attached"] = True
             logger.info("subscriber attached to channel 'events'")
             backoff = 1
             async for message in pubsub.listen():
@@ -103,6 +106,7 @@ async def run_subscriber() -> None:
                     continue
                 await handle_event(json.loads(message["data"]))
         except (redis.exceptions.ConnectionError, OSError) as exc:
+            STATE["attached"] = False
             logger.warning("subscriber lost (%s); retry in %ss", exc, backoff)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)

@@ -71,7 +71,8 @@ def canned(status: int, data) -> httpx.Response:
 
 async def test_health(client):
     r = await client.get("/health")
-    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
 
 
 # ---- BFF proxy ----

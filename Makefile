@@ -75,3 +75,28 @@ test-core-jobs:
 
 test-core-applications:
 	@cd core_api && .venv/bin/python -m pytest applications/ -q
+
+
+.PHONY: ci e2e
+
+ci:
+	@echo "==> 1/3 ruff (both services)"
+	@cd core_api && .venv/bin/python -m ruff check .
+	@cd edge_api && .venv/bin/python -m ruff check .
+	@echo "==> 2/3 test suites"
+	@make test
+	@echo "==> 3/3 end-to-end at the service seam"
+	@make e2e
+
+e2e:
+	@echo "==> ensuring Redis is up"
+	@make redis
+	@echo "starting both services for the e2e run..."
+	@( cd core_api && exec .venv/bin/python manage.py runserver 127.0.0.1:8000 ) & \
+	( cd edge_api && exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 ) & \
+	sleep 10; \
+	( cd edge_api && .venv/bin/python e2e_seam.py ); \
+	RC=$$?; \
+	pkill -f "manage.py runserver 127.0.0.1:8000" 2>/dev/null; \
+	pkill -f "uvicorn app.main:app --host 127.0.0.1 --port 8001" 2>/dev/null; \
+	exit $$RC

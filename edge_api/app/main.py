@@ -13,6 +13,7 @@ from .routers.realtime import router as realtime_router
 from .routers.subscriptions import router as subs_router
 from .subscriber import run_subscriber
 from .routers.accounts import router as accounts_router
+from .subscriber import STATE
 
 
 @asynccontextmanager
@@ -37,6 +38,8 @@ app.include_router(dashboard_router)
 app.include_router(accounts_router)
 
 
+
+
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True}
+    return {"ok": True, "subscriber_attached": STATE["attached"]}

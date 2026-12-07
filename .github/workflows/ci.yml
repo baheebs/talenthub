@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install -r core_api/requirements.txt
+          pip install -r edge_api/requirements.txt
+      - run: ruff check core_api edge_api
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talenthub_core
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create the edge database
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE talenthub_edge;"
+      - name: Write CI .env (no secrets - test values only)
+        run: |
+          cat > .env <<'EOF'
+          JWT_SIGNING_KEY=ci-test-key-ci-test-key-ci-test-key-ci-test-key-ci
+          JWT_ALGORITHM=HS256
+          REDIS_URL=redis://localhost:6379/0
+          DB_HOST=localhost
+          DB_PORT=5432
+          DB_USER=postgres
+          DB_PASSWORD=postgres
+          CORE_DB_NAME=talenthub_core
+          EDGE_DB_NAME=talenthub_edge
+          CORE_API_URL=http://127.0.0.1:8000
+          DJANGO_SECRET_KEY=ci-django-secret-key-ci-django-secret-key-ci
+          EOF
+      - run: |
+          pip install -r core_api/requirements.txt
+          pip install -r edge_api/requirements.txt
+      - name: Core tests (DRF)
+        run: cd core_api && python -m pytest -q
+      - name: Edge tests (FastAPI)
+        run: cd edge_api && python -m pytest tests/ -q
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talenthub_core
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create the edge database
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE talenthub_edge;"
+      - name: Write CI .env
+        run: |
+          cat > .env <<'EOF'
+          JWT_SIGNING_KEY=ci-test-key-ci-test-key-ci-test-key-ci-test-key-ci
+          JWT_ALGORITHM=HS256
+          REDIS_URL=redis://localhost:6379/0
+          DB_HOST=localhost
+          DB_PORT=5432
+          DB_USER=postgres
+          DB_PASSWORD=postgres
+          CORE_DB_NAME=talenthub_core
+          EDGE_DB_NAME=talenthub_edge
+          CORE_API_URL=http://127.0.0.1:8000
+          DJANGO_SECRET_KEY=ci-django-secret-key-ci-django-secret-key-ci
+          EOF
+      - run: |
+          pip install -r core_api/requirements.txt
+          pip install -r edge_api/requirements.txt
+      - name: Migrate the core database
+        run: cd core_api && python manage.py migrate
+      - name: Start both services
+        run: |
+          (cd core_api && python manage.py runserver 0.0.0.0:8000) > core.log 2>&1 &
+          (cd edge_api && python -m uvicorn app.main:app --host 127.0.0.1 --port 8001) > edge.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8001/health | grep -q '"subscriber_attached":true' && break
+            sleep 1
+          done
+      - name: End-to-end seam test (real services, real Redis, real DBs)
+        run: cd edge_api && python e2e_seam.py
+      - name: Dump service logs on failure
+        if: failure()
+        run: |
+          echo "--- core.log ---"; cat core.log || true
+          echo "--- edge.log ---"; cat edge.log || true
