@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+httpx
+SQLAlchemy[asyncio]>=2.0
+asyncpg
+pydantic-settings
+redis>=5.0
+python-dotenv
+pytest
+ruff
+pytest-asyncio
