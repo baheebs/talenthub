@@ -5,7 +5,6 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.models import User
 from accounts.permissions import IsCompanyOwner
 from .models import Job
-from .serializers import JobSerializer
 from django.db import transaction
 
 from events.publisher import publish_event
@@ -35,7 +34,10 @@ class JobViewSet(ModelViewSet):
         company = getattr(self.request.user, "company", None)
         if company is None:
             raise PermissionDenied("You must own a company to post jobs.")
-        serializer.save(company=company)
+        job = serializer.save(company=company)
+        transaction.on_commit(
+            lambda: publish_event("job.created", JobSerializer(job).data)
+        )
 
 
 
